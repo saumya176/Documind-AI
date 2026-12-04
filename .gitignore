@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Build outputs
+dist/
+build/
+client/dist/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Runtime uploads and local vector store data
+backend/uploads/*
+backend/data/*
+backend/tests/temp_opt_test/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

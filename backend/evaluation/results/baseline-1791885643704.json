@@ -1,0 +1,311 @@
+{
+  "generatedAt": "2026-10-13T10:00:43.702Z",
+  "totalItems": 6,
+  "summary": {
+    "totalItems": 6,
+    "averageRecallAtK": 0.9166666666666666,
+    "averageCitationCorrectness": 0.5,
+    "averageAnswerCorrectness": 0.3840125152625153,
+    "averageRetrievalMs": 1.5,
+    "averageVerificationMs": 0,
+    "averageTotalMs": 1.5,
+    "automatedMetrics": {
+      "supported": {
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "contradicted": {
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "insufficientEvidence": {
+        "precision": 1,
+        "recall": 1,
+        "f1": 1
+      },
+      "overallAccuracy": 1
+    }
+  },
+  "results": [
+    {
+      "itemId": "single-doc-backend-stack",
+      "question": "What backend stack was used for the primary API?",
+      "recallAtK": 1,
+      "citationCorrectness": 0.5,
+      "answerCorrectness": 0.5535714285714286,
+      "verificationMetrics": {
+        "supported": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "contradicted": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "insufficientEvidence": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "overallAccuracy": 1
+      },
+      "retrievalMs": 8,
+      "verificationMs": 0,
+      "totalMs": 8,
+      "retrievedChunkIds": [
+        "doc_alpha:1",
+        "doc_alpha:2"
+      ],
+      "predictedClaimLabels": [
+        {
+          "claimText": "The primary API backend used MongoDB and Express.",
+          "predicted": "SUPPORTED",
+          "expected": "SUPPORTED"
+        }
+      ],
+      "expectedClaimLabels": [
+        {
+          "claimText": "The primary API backend used MongoDB and Express.",
+          "expected": "SUPPORTED"
+        }
+      ]
+    },
+    {
+      "itemId": "single-doc-data-cleaning",
+      "question": "Which cleaning steps were applied before the analysis?",
+      "recallAtK": 1,
+      "citationCorrectness": 0.5,
+      "answerCorrectness": 0.47619047619047616,
+      "verificationMetrics": {
+        "supported": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "contradicted": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "insufficientEvidence": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "overallAccuracy": 1
+      },
+      "retrievalMs": 0,
+      "verificationMs": 0,
+      "totalMs": 0,
+      "retrievedChunkIds": [
+        "doc_alpha:2",
+        "doc_alpha:1"
+      ],
+      "predictedClaimLabels": [
+        {
+          "claimText": "The dataset was cleaned by removing duplicate records and handling missing values.",
+          "predicted": "SUPPORTED",
+          "expected": "SUPPORTED"
+        }
+      ],
+      "expectedClaimLabels": [
+        {
+          "claimText": "The dataset was cleaned by removing duplicate records and handling missing values.",
+          "expected": "SUPPORTED"
+        }
+      ]
+    },
+    {
+      "itemId": "multi-doc-database-compare",
+      "question": "Compare the database choices described across the source documents.",
+      "recallAtK": 0.5,
+      "citationCorrectness": 0.3333333333333333,
+      "answerCorrectness": 0.18571428571428572,
+      "verificationMetrics": {
+        "supported": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "contradicted": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "insufficientEvidence": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "overallAccuracy": 1
+      },
+      "retrievalMs": 0,
+      "verificationMs": 0,
+      "totalMs": 0,
+      "retrievedChunkIds": [
+        "doc_alpha:2",
+        "doc_beta:1",
+        "doc_beta:2",
+        "doc_alpha:1"
+      ],
+      "predictedClaimLabels": [
+        {
+          "claimText": "One source says the backend uses MongoDB and Express, while another says it relies on PostgreSQL only.",
+          "predicted": "SUPPORTED",
+          "expected": "SUPPORTED"
+        }
+      ],
+      "expectedClaimLabels": [
+        {
+          "claimText": "One source says the backend uses MongoDB and Express, while another says it relies on PostgreSQL only.",
+          "expected": "SUPPORTED"
+        }
+      ]
+    },
+    {
+      "itemId": "missing-info-db-migration",
+      "question": "What is the exact database migration plan for the project?",
+      "recallAtK": 1,
+      "citationCorrectness": 0.5,
+      "answerCorrectness": 0.27692307692307694,
+      "verificationMetrics": {
+        "supported": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "contradicted": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "insufficientEvidence": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "overallAccuracy": 1
+      },
+      "retrievalMs": 1,
+      "verificationMs": 0,
+      "totalMs": 1,
+      "retrievedChunkIds": [
+        "doc_gamma:2",
+        "doc_gamma:1"
+      ],
+      "predictedClaimLabels": [
+        {
+          "claimText": "A documented migration plan was provided for the database change.",
+          "predicted": "INSUFFICIENT_EVIDENCE",
+          "expected": "INSUFFICIENT_EVIDENCE"
+        }
+      ],
+      "expectedClaimLabels": [
+        {
+          "claimText": "A documented migration plan was provided for the database change.",
+          "expected": "INSUFFICIENT_EVIDENCE"
+        }
+      ]
+    },
+    {
+      "itemId": "conflicting-evidence",
+      "question": "Was the system designed around PostgreSQL only?",
+      "recallAtK": 1,
+      "citationCorrectness": 0.6666666666666666,
+      "answerCorrectness": 0.27321428571428574,
+      "verificationMetrics": {
+        "supported": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "contradicted": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "insufficientEvidence": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "overallAccuracy": 1
+      },
+      "retrievalMs": 0,
+      "verificationMs": 0,
+      "totalMs": 0,
+      "retrievedChunkIds": [
+        "doc_beta:1",
+        "doc_alpha:1",
+        "doc_beta:2",
+        "doc_alpha:2"
+      ],
+      "predictedClaimLabels": [
+        {
+          "claimText": "The system used PostgreSQL only for the backend.",
+          "predicted": "CONTRADICTED",
+          "expected": "CONTRADICTED"
+        }
+      ],
+      "expectedClaimLabels": [
+        {
+          "claimText": "The system used PostgreSQL only for the backend.",
+          "expected": "CONTRADICTED"
+        }
+      ]
+    },
+    {
+      "itemId": "numerical-license-cost",
+      "question": "By how much did the academic license cost increase?",
+      "recallAtK": 1,
+      "citationCorrectness": 0.5,
+      "answerCorrectness": 0.5384615384615384,
+      "verificationMetrics": {
+        "supported": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "contradicted": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "insufficientEvidence": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1
+        },
+        "overallAccuracy": 1
+      },
+      "retrievalMs": 0,
+      "verificationMs": 0,
+      "totalMs": 0,
+      "retrievedChunkIds": [
+        "doc_beta:2",
+        "doc_beta:1"
+      ],
+      "predictedClaimLabels": [
+        {
+          "claimText": "The academic license cost increased by 12 percent.",
+          "predicted": "SUPPORTED",
+          "expected": "SUPPORTED"
+        }
+      ],
+      "expectedClaimLabels": [
+        {
+          "claimText": "The academic license cost increased by 12 percent.",
+          "expected": "SUPPORTED"
+        }
+      ]
+    }
+  ],
+  "llmJudgments": {
+    "status": "not_run",
+    "note": "LLM-as-a-judge scoring is explicitly excluded from the automatic baseline to keep evaluation reproducible and cost-conscious."
+  }
+}
