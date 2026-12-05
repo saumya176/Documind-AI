@@ -11,6 +11,7 @@
 import { randomUUID } from 'crypto';
 import { createReadStream, existsSync, statSync } from 'fs';
 import { rm } from 'fs/promises';
+import mongoose from 'mongoose';
 import Pdf from '../models/Pdf.js';
 import { exportLesson, exportLessonToFile } from '../services/exportService.js';
 import { progressManager } from '../utils/progressManager.js';
@@ -19,6 +20,9 @@ import { progressManager } from '../utils/progressManager.js';
 const exportJobs = new Map();
 
 const verifyPdfOwnership = async (pdfId, userId) => {
+  if (!mongoose.Types.ObjectId.isValid(String(pdfId))) {
+    return null;
+  }
   const pdf = await Pdf.findOne({ _id: pdfId, userId });
   return pdf;
 };
@@ -181,14 +185,21 @@ export const downloadExportHandler = (req, res) => {
   res.setHeader('X-Export-Id', exportId);
 
   const stream = createReadStream(job.finalPath);
-  stream.on('close', () => {
+  let cleaned = false;
+  const cleanupTemp = () => {
+    if (cleaned) return;
+    cleaned = true;
     if (job.tmpDir) {
       rm(job.tmpDir, { recursive: true, force: true }).catch(() => {});
     }
     exportJobs.delete(exportId);
-  });
+  };
+
+  stream.on('close', cleanupTemp);
+  res.on('close', cleanupTemp);
   stream.on('error', (err) => {
     console.error('[exportController] Stream error:', err.message);
+    cleanupTemp();
     if (!res.headersSent) res.status(500).end();
   });
   stream.pipe(res);

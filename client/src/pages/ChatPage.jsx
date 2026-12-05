@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import axios from 'axios';
+import { api, getApiUrl, getErrorMessage } from '../services/api';
 
 // Helper to format file sizes
 const formatBytes = (bytes) => {
@@ -89,13 +89,17 @@ const ChatPage = ({ user, setUser }) => {
   
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [errorBanner, setErrorBanner] = useState('');
   const [uploading, setUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState('');
   const [uploadProgress, setUploadProgress] = useState(null);
   const [lastUploadedFiles, setLastUploadedFiles] = useState(null);
   const [dragActive, setDragActive] = useState(false);
-  
+
   // UI State
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [expandedPdfId, setExpandedPdfId] = useState('all'); // default expand "all"
   const [editingConvId, setEditingConvId] = useState(null);
   const [editTitle, setEditTitle] = useState('');
@@ -106,20 +110,28 @@ const ChatPage = ({ user, setUser }) => {
 
   // Load Initial Data (Documents and Conversations)
   const loadData = async () => {
+    setInitialLoading(true);
+    setErrorBanner('');
     try {
       const [pdfRes, convRes] = await Promise.all([
-        axios.get('/api/pdf', { headers: { Authorization: `Bearer ${token}` } }),
-        axios.get('/api/conversations', { headers: { Authorization: `Bearer ${token}` } })
+        api.get('/api/pdf'),
+        api.get('/api/conversations'),
       ]);
       setPdfs(pdfRes.data.pdfs || []);
       setConversations(convRes.data.conversations || []);
-      
+
       // Auto select first conversation if exists
       if (convRes.data.conversations?.length > 0) {
-        selectConversation(convRes.data.conversations[0]._id, convRes.data.conversations[0].pdfId || 'all');
+        selectConversation(
+          convRes.data.conversations[0]._id,
+          convRes.data.conversations[0].pdfId || 'all'
+        );
       }
     } catch (error) {
       console.error(error);
+      setErrorBanner(getErrorMessage(error, 'Failed to load documents and conversations.'));
+    } finally {
+      setInitialLoading(false);
     }
   };
 
@@ -167,7 +179,9 @@ const ChatPage = ({ user, setUser }) => {
     // Connect SSE for real-time progress events
     let eventSource = null;
     try {
-      eventSource = new EventSource(`/api/pdf/progress/${jobId}?token=${encodeURIComponent(token)}`);
+      eventSource = new EventSource(
+        getApiUrl(`/api/pdf/progress/${jobId}?token=${encodeURIComponent(token || '')}`)
+      );
       eventSource.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
@@ -187,12 +201,12 @@ const ChatPage = ({ user, setUser }) => {
     });
 
     try {
-      const res = await axios.post('/api/pdf/upload', formData, { 
+      const res = await api.post('/api/pdf/upload', formData, {
+        timeout: 300000,
         headers: {
-          Authorization: `Bearer ${token}`,
           'Content-Type': 'multipart/form-data',
           'X-Job-Id': jobId,
-        } 
+        },
       });
 
       if (res.data.pdf) {
@@ -234,7 +248,7 @@ const ChatPage = ({ user, setUser }) => {
         }
       }
     } catch (error) {
-      const errMsg = error.response?.data?.message || 'Upload failed';
+      const errMsg = getErrorMessage(error, 'Upload failed');
       setUploadStatus(errMsg);
       setUploadProgress({
         stage: 'failed',
@@ -250,13 +264,16 @@ const ChatPage = ({ user, setUser }) => {
 
   // Chat Management
   const createNewChat = async (pdfId) => {
+    setErrorBanner('');
     try {
-      const res = await axios.post('/api/conversations', { pdfId }, { headers: { Authorization: `Bearer ${token}` } });
+      const res = await api.post('/api/conversations', { pdfId });
       const newConv = res.data.conversation;
       setConversations((prev) => [newConv, ...prev]);
       selectConversation(newConv._id, pdfId || 'all');
+      setSidebarOpen(false);
     } catch (error) {
       console.error('Error creating chat:', error);
+      setErrorBanner(getErrorMessage(error, 'Failed to create new conversation.'));
     }
   };
 
@@ -264,18 +281,25 @@ const ChatPage = ({ user, setUser }) => {
     setActiveConversationId(convId);
     setExpandedPdfId(pdfId || 'all');
     setMessages([]);
+    setMessagesLoading(true);
+    setErrorBanner('');
+    setSidebarOpen(false);
     try {
-      const res = await axios.get(`/api/conversations/${convId}/messages`, { headers: { Authorization: `Bearer ${token}` } });
+      const res = await api.get(`/api/conversations/${convId}/messages`);
       setMessages(res.data.messages || []);
     } catch (error) {
       console.error('Error fetching messages:', error);
+      setErrorBanner(getErrorMessage(error, 'Failed to load conversation messages.'));
+    } finally {
+      setMessagesLoading(false);
     }
   };
 
   const deleteConversation = async (e, convId) => {
     e.stopPropagation();
+    setErrorBanner('');
     try {
-      await axios.delete(`/api/conversations/${convId}`, { headers: { Authorization: `Bearer ${token}` } });
+      await api.delete(`/api/conversations/${convId}`);
       setConversations((prev) => prev.filter(c => c._id !== convId));
       if (activeConversationId === convId) {
         setActiveConversationId(null);
@@ -283,12 +307,14 @@ const ChatPage = ({ user, setUser }) => {
       }
     } catch (error) {
       console.error('Error deleting chat:', error);
+      setErrorBanner(getErrorMessage(error, 'Failed to delete conversation.'));
     }
   };
 
   const deleteDocument = async (docId) => {
+    setErrorBanner('');
     try {
-      await axios.delete(`/api/pdf/${docId}`, { headers: { Authorization: `Bearer ${token}` } });
+      await api.delete(`/api/pdf/${docId}`);
       setPdfs((prev) => prev.filter(p => p._id !== docId));
       setConversations((prev) => prev.filter(c => c.pdfId !== docId));
       if (expandedPdfId === docId) {
@@ -302,6 +328,7 @@ const ChatPage = ({ user, setUser }) => {
       setDocToDelete(null);
     } catch (error) {
       console.error('Error deleting document:', error);
+      setErrorBanner(getErrorMessage(error, 'Failed to delete document.'));
     }
   };
 
@@ -314,12 +341,14 @@ const ChatPage = ({ user, setUser }) => {
   const saveRename = async (e, convId) => {
     e.stopPropagation();
     if (!editTitle.trim()) return setEditingConvId(null);
+    setErrorBanner('');
     try {
-      await axios.patch(`/api/conversations/${convId}`, { title: editTitle }, { headers: { Authorization: `Bearer ${token}` } });
+      await api.patch(`/api/conversations/${convId}`, { title: editTitle });
       setConversations((prev) => prev.map(c => c._id === convId ? { ...c, title: editTitle } : c));
       setEditingConvId(null);
     } catch (error) {
       console.error('Error renaming chat:', error);
+      setErrorBanner(getErrorMessage(error, 'Failed to rename conversation.'));
     }
   };
 
@@ -334,10 +363,9 @@ const ChatPage = ({ user, setUser }) => {
     setQuestion('');
 
     try {
-      const res = await axios.post(
+      const res = await api.post(
         `/api/conversations/${activeConversationId}/messages`,
-        { content: userMessage.content },
-        { headers: { Authorization: `Bearer ${token}` } }
+        { content: userMessage.content }
       );
       
       setMessages((prev) => [...prev, res.data.assistantMessage]);
@@ -349,7 +377,7 @@ const ChatPage = ({ user, setUser }) => {
         );
       }
     } catch (error) {
-      const errMsg = error.response?.data?.message || error.response?.data?.error || "Failed to get response.";
+      const errMsg = getErrorMessage(error, 'Failed to get response.');
       setMessages((prev) => [...prev, { role: 'assistant', content: errMsg, _id: Date.now().toString() }]);
     } finally {
       setLoading(false);
@@ -386,10 +414,21 @@ const ChatPage = ({ user, setUser }) => {
   };
 
   return (
-    <div className="flex h-screen bg-slate-900 text-slate-100 font-sans overflow-hidden">
-      
+    <div className="flex h-screen bg-slate-900 text-slate-100 font-sans overflow-hidden relative">
+      {/* Mobile Sidebar Backdrop */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-30 md:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
       {/* Sidebar */}
-      <aside className="w-80 bg-slate-950 flex flex-col border-r border-slate-800 shrink-0 h-full overflow-hidden transition-all duration-300">
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 w-80 max-w-[85vw] bg-slate-950 flex flex-col border-r border-slate-800 shrink-0 h-full overflow-hidden transition-transform duration-300 md:static md:translate-x-0 ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
         <div className="p-4 flex items-center justify-between border-b border-slate-800">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-full bg-cyan-600 flex items-center justify-center font-bold shadow-lg shadow-cyan-900/50">
@@ -525,7 +564,7 @@ const ChatPage = ({ user, setUser }) => {
                   <span className="text-sm font-semibold text-slate-200 truncate">Query All Documents</span>
                 </div>
                 <div className="flex items-center gap-1">
-                  <button onClick={(e) => { e.stopPropagation(); createNewChat('all'); }} className="opacity-0 group-hover:opacity-100 p-1 hover:text-cyan-400 text-slate-400 transition" title="New Chat with All Documents">
+                  <button onClick={(e) => { e.stopPropagation(); createNewChat('all'); }} className="opacity-100 md:opacity-0 md:group-hover:opacity-100 p-1 hover:text-cyan-400 text-slate-400 transition" title="New Chat with All Documents">
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
                   </button>
                   <svg className={`w-4 h-4 text-slate-500 transition-transform ${expandedPdfId === 'all' ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
@@ -557,7 +596,23 @@ const ChatPage = ({ user, setUser }) => {
             </div>
 
             {/* Individual Documents */}
-            {pdfs.map(pdf => {
+            {initialLoading ? (
+              <div className="py-6 flex items-center justify-center gap-2 text-xs text-slate-400">
+                <svg className="w-4 h-4 animate-spin text-cyan-400" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                </svg>
+                <span>Loading knowledge base...</span>
+              </div>
+            ) : pdfs.length === 0 ? (
+              <div className="rounded-xl border border-slate-800/80 bg-slate-900/40 p-4 text-center">
+                <p className="text-xs font-medium text-slate-300">No documents yet</p>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Upload a PDF, DOCX, PPTX, XLSX, CSV, or TXT file above to get started.
+                </p>
+              </div>
+            ) : (
+              pdfs.map(pdf => {
               const isProcessing = pdf.status === 'processing';
               return (
                 <div key={pdf._id} className="rounded-lg bg-slate-900/40 border border-slate-800/60 p-1">
@@ -589,7 +644,7 @@ const ChatPage = ({ user, setUser }) => {
                         <>
                           <button
                             onClick={(e) => { e.stopPropagation(); createNewChat(pdf._id); }}
-                            className="opacity-0 group-hover:opacity-100 p-1 hover:text-cyan-400 text-slate-400 transition"
+                            className="opacity-100 md:opacity-0 md:group-hover:opacity-100 p-1 hover:text-cyan-400 text-slate-400 transition"
                             title="New Chat with Document"
                           >
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
@@ -599,7 +654,7 @@ const ChatPage = ({ user, setUser }) => {
                               e.stopPropagation();
                               setDocToDelete(pdf);
                             }}
-                            className="opacity-0 group-hover:opacity-100 p-1 hover:text-red-400 text-slate-400 transition"
+                            className="opacity-100 md:opacity-0 md:group-hover:opacity-100 p-1 hover:text-red-400 text-slate-400 transition"
                             title="Delete Document"
                           >
                             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
@@ -634,18 +689,43 @@ const ChatPage = ({ user, setUser }) => {
                   )}
                 </div>
               );
-            })}
+            })
+            )}
 
           </div>
         </div>
       </aside>
 
       {/* Main Chat Area */}
-      <main className="flex-1 flex flex-col h-full bg-slate-900 relative">
+      <main className="flex-1 flex flex-col h-full bg-slate-900 relative min-w-0">
         {/* Header */}
-        <header className="h-14 border-b border-slate-800 flex items-center px-6 shrink-0 bg-slate-900/80 backdrop-blur z-10">
-          <h1 className="text-lg font-semibold text-slate-200 truncate">{getActivePdfName()}</h1>
+        <header className="h-14 border-b border-slate-800 flex items-center gap-3 px-4 md:px-6 shrink-0 bg-slate-900/80 backdrop-blur z-10">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            className="md:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            aria-label="Open sidebar"
+          >
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+          <h1 className="text-base md:text-lg font-semibold text-slate-200 truncate">{getActivePdfName()}</h1>
         </header>
+
+        {errorBanner && (
+          <div className="bg-rose-950/60 border-b border-rose-800/70 px-4 md:px-6 py-2 text-xs text-rose-200 flex items-center justify-between gap-2 shrink-0">
+            <span>{errorBanner}</span>
+            <button
+              type="button"
+              onClick={() => setErrorBanner('')}
+              className="text-rose-300 hover:text-white font-bold px-1.5"
+              aria-label="Dismiss error"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {/* Chat Messages */}
         <div className="flex-1 overflow-y-auto p-4 md:p-6 custom-scrollbar scroll-smooth">
@@ -654,6 +734,14 @@ const ChatPage = ({ user, setUser }) => {
               <svg className="w-16 h-16 mb-4 text-slate-700" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" /></svg>
               <h2 className="text-xl font-bold text-slate-300">Select or Start a Conversation</h2>
               <p className="mt-2 text-sm max-w-sm text-center">Upload any supported document or choose a chat from the sidebar to begin.</p>
+            </div>
+          ) : messagesLoading ? (
+            <div className="h-full flex flex-col items-center justify-center text-slate-400 gap-3">
+              <svg className="w-6 h-6 animate-spin text-cyan-400" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+              </svg>
+              <span className="text-xs">Loading conversation...</span>
             </div>
           ) : (
             <div className="max-w-4xl mx-auto space-y-6 pb-20">
@@ -869,7 +957,7 @@ const ConversationItem = ({ conv, isActive, isEditing, editTitle, setEditTitle, 
       </div>
 
       {!isEditing && isActive && (
-        <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition pl-2">
+        <div className="flex items-center gap-1 shrink-0 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition pl-2">
           <button onClick={onRenameStart} className="p-1 hover:text-cyan-400 transition" title="Rename">
             <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
           </button>

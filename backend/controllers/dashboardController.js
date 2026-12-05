@@ -20,6 +20,9 @@ export const getDashboard = async (req, res) => {
       recentChats,
     });
   } catch (error) {
-    res.status(500).json({ message: 'Dashboard failed', error: error.message });
+    res.status(500).json({
+      message: 'Dashboard failed',
+      ...(process.env.NODE_ENV === 'production' ? {} : { error: error.message }),
+    });
   }
 };

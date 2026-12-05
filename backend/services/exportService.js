@@ -511,7 +511,66 @@ export const renderSlideToPng = async (slide, index, outPath) => {
   writeFileSync(outPath, canvas.toBuffer('image/png'));
 };
 
+/**
+ * Generate a valid silent PCM WAV file of the given duration in pure Node.js.
+ * Used as a reliable cross-platform fallback on Linux/container hosts without SAPI/espeak.
+ */
+const writeSilentWav = (wavPath, durationSec) => {
+  const sampleRate = 16000;
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const sec = Math.max(MIN_SLIDE_SEC, Number(durationSec) || MIN_SLIDE_SEC);
+  const numSamples = Math.round(sampleRate * sec);
+  const dataSize = numSamples * numChannels * (bitsPerSample / 8);
+  const buffer = Buffer.alloc(44 + dataSize);
+
+  buffer.write('RIFF', 0);
+  buffer.writeUInt32LE(36 + dataSize, 4);
+  buffer.write('WAVE', 8);
+  buffer.write('fmt ', 12);
+  buffer.writeUInt32LE(16, 16); // PCM chunk size
+  buffer.writeUInt16LE(1, 20); // PCM format
+  buffer.writeUInt16LE(numChannels, 22);
+  buffer.writeUInt32LE(sampleRate, 24);
+  buffer.writeUInt32LE(sampleRate * numChannels * (bitsPerSample / 8), 28);
+  buffer.writeUInt16LE(numChannels * (bitsPerSample / 8), 32);
+  buffer.writeUInt16LE(bitsPerSample, 34);
+  buffer.write('data', 36);
+  buffer.writeUInt32LE(dataSize, 40);
+
+  writeFileSync(wavPath, buffer);
+};
+
+const tryLinuxEspeakBatch = (manifest) => {
+  const candidates = ['espeak-ng', 'espeak'];
+  let bin = null;
+  for (const cmd of candidates) {
+    try {
+      execFileSync(cmd, ['--version'], { timeout: 3000, stdio: 'ignore' });
+      bin = cmd;
+      break;
+    } catch {
+      // not installed
+    }
+  }
+  if (!bin) return false;
+
+  for (const item of manifest) {
+    execFileSync(bin, ['-s', '150', '-w', item.wavPath, item.text], { timeout: 30000 });
+  }
+  return true;
+};
+
 export const generateSlideAudio = (text, outWavPath) => {
+  const est = estimateSeconds(text);
+  if (process.platform !== 'win32') {
+    const ok = tryLinuxEspeakBatch([{ text: String(text || 'Slide'), wavPath: outWavPath }]);
+    if (!ok || !existsSync(outWavPath) || statSync(outWavPath).size < 100) {
+      writeSilentWav(outWavPath, est);
+    }
+    return est;
+  }
+
   const safe = (text || '').replace(/'/g, "''").replace(/[^\x20-\x7E\r\n]/g, ' ');
 
   const ps1Content = `
@@ -532,6 +591,8 @@ $synth.Dispose()
       ['-ExecutionPolicy', 'Bypass', '-NonInteractive', '-File', ps1Path],
       { timeout: 60000 }
     );
+  } catch {
+    writeSilentWav(outWavPath, est);
   } finally {
     try {
       unlinkSync(ps1Path);
@@ -541,16 +602,16 @@ $synth.Dispose()
   }
 
   if (!existsSync(outWavPath) || statSync(outWavPath).size < 100) {
-    throw new Error('SAPI failed to produce audio for slide (WAV missing or empty).');
+    writeSilentWav(outWavPath, est);
   }
 
-  return estimateSeconds(text);
+  return est;
 };
 
 /**
- * Synthesize narration WAV files for all slides in a single PowerShell SAPI session.
- * Reads narration items from a UTF-8 JSON manifest to avoid string-escaping issues
- * and eliminate repeated PowerShell/.NET startup overhead.
+ * Synthesize narration WAV files for all slides.
+ * Uses PowerShell SAPI on Windows, espeak-ng/espeak on Linux if present,
+ * and falls back cleanly to timed silent PCM WAV so MP4 export works in any container.
  */
 export const generateBatchSlideAudio = (slides, tmpDir) => {
   const manifest = slides.map((s, i) => ({
@@ -558,11 +619,13 @@ export const generateBatchSlideAudio = (slides, tmpDir) => {
     wavPath: join(tmpDir, `slide_${i}.wav`),
   }));
 
-  const manifestPath = join(tmpDir, 'tts_manifest.json');
-  const ps1Path = join(tmpDir, 'tts_batch.ps1');
-  writeFileSync(manifestPath, JSON.stringify(manifest), 'utf8');
+  if (process.platform === 'win32') {
+    const manifestPath = join(tmpDir, 'tts_manifest.json');
+    const ps1Path = join(tmpDir, 'tts_batch.ps1');
+    writeFileSync(manifestPath, JSON.stringify(manifest), 'utf8');
 
-  const ps1Content = `
+    const ps1Content = `
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Speech
 $items = Get-Content -Raw -Encoding UTF8 '${manifestPath.replace(/'/g, "''")}' | ConvertFrom-Json
 $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
@@ -575,30 +638,47 @@ $synth.SetOutputToNull()
 $synth.Dispose()
 `.trim();
 
-  writeFileSync(ps1Path, ps1Content, 'utf8');
+    writeFileSync(ps1Path, ps1Content, 'utf8');
 
-  try {
-    execFileSync(
-      'powershell',
-      ['-ExecutionPolicy', 'Bypass', '-NonInteractive', '-File', ps1Path],
-      { timeout: Math.max(90000, slides.length * 15000) }
-    );
-  } finally {
-    try { unlinkSync(ps1Path); } catch { /* ignore */ }
-    try { unlinkSync(manifestPath); } catch { /* ignore */ }
+    try {
+      execFileSync(
+        'powershell',
+        ['-ExecutionPolicy', 'Bypass', '-NonInteractive', '-File', ps1Path],
+        { timeout: Math.max(90000, slides.length * 15000) }
+      );
+    } catch (err) {
+      console.warn('[exportService] Windows SAPI TTS failed, falling back to silent audio tracks:', err.message);
+    } finally {
+      try { unlinkSync(ps1Path); } catch { /* ignore */ }
+      try { unlinkSync(manifestPath); } catch { /* ignore */ }
+    }
+  } else {
+    let usedEspeak = false;
+    try {
+      usedEspeak = tryLinuxEspeakBatch(manifest);
+    } catch (err) {
+      console.warn('[exportService] Linux espeak TTS failed, falling back to silent audio tracks:', err.message);
+    }
+    if (!usedEspeak) {
+      console.info('[exportService] No local TTS binary found on Linux; generating silent timed audio tracks for MP4 export.');
+    }
   }
 
-  return manifest.map((m, i) => {
+  return manifest.map((m) => {
+    const est = estimateSeconds(m.text);
     if (!existsSync(m.wavPath) || statSync(m.wavPath).size < 100) {
-      throw new Error(`SAPI failed to produce audio for slide ${i + 1} (WAV missing or empty).`);
+      writeSilentWav(m.wavPath, est);
     }
-    return estimateSeconds(m.text);
+    return est;
   });
 };
 
 const probeAudioDuration = (wavPath, fallbackSec) => {
   try {
-    const ffprobePath = ffmpegPath.replace('ffmpeg.exe', 'ffprobe.exe');
+    if (!ffmpegPath) return fallbackSec;
+    const ffprobePath = ffmpegPath.endsWith('ffmpeg.exe')
+      ? ffmpegPath.replace(/ffmpeg\.exe$/, 'ffprobe.exe')
+      : ffmpegPath.replace(/ffmpeg$/, 'ffprobe');
     if (!existsSync(ffprobePath)) return fallbackSec;
     const out = execFileSync(
       ffprobePath,

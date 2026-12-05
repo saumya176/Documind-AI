@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import { api, getErrorMessage } from '../services/api';
 import DocuMindLogo from '../components/DocuMindLogo';
 import AuthVisualPanel from '../components/auth/AuthVisualPanel';
 
@@ -22,12 +22,12 @@ const LoginPage = ({ setUser }) => {
 
     setLoading(true);
     try {
-      const res = await axios.post('/api/auth/login', form);
+      const res = await api.post('/api/auth/login', form);
       localStorage.setItem('token', res.data.token);
       setUser(res.data.user);
       navigate('/chat');
     } catch (err) {
-      setError(err.response?.data?.message || 'Login failed. Please check your credentials.');
+      setError(getErrorMessage(err, 'Login failed. Please check your credentials.'));
     } finally {
       setLoading(false);
     }

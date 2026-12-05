@@ -4,6 +4,9 @@
   "description": "Production-ready AI PDF chatbot backend",
   "type": "module",
   "main": "server.js",
+  "engines": {
+    "node": ">=20.9.0"
+  },
   "scripts": {
     "dev": "nodemon --ignore uploads/ --ignore data/ server.js",
     "start": "node server.js",

@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import ResearchSession from '../models/ResearchSession.js';
 import {
   validateResearchPdfAccess,
@@ -8,6 +9,7 @@ import { runVerificationForSession } from '../services/verificationService.js';
 const RESEARCH_RATE_WINDOW_MS = 60 * 60 * 1000;
 const RESEARCH_RATE_MAX = Number(process.env.RESEARCH_MAX_REQUESTS_PER_HOUR || 10);
 const researchRequestLog = new Map();
+const isProd = () => process.env.NODE_ENV === 'production';
 
 const checkResearchRateLimit = (userId) => {
   const now = Date.now();
@@ -20,13 +22,28 @@ const checkResearchRateLimit = (userId) => {
   }
   recent.push(now);
   researchRequestLog.set(key, recent);
+
+  // Prune stale keys periodically to keep memory bounded
+  if (researchRequestLog.size > 500) {
+    for (const [k, timestamps] of researchRequestLog.entries()) {
+      const active = timestamps.filter((ts) => now - ts < RESEARCH_RATE_WINDOW_MS);
+      if (active.length === 0) researchRequestLog.delete(k);
+      else researchRequestLog.set(k, active);
+    }
+  }
 };
 
 export const createResearchSession = async (req, res) => {
   try {
-    const { question, pdfIds } = req.body;
-    if (!question?.trim()) {
+    const { question, pdfIds } = req.body || {};
+    if (typeof question !== 'string' || !question.trim()) {
       return res.status(400).json({ message: 'Question is required' });
+    }
+    if (question.trim().length > 4000) {
+      return res.status(400).json({ message: 'Question is too long (max 4,000 characters)' });
+    }
+    if (!Array.isArray(pdfIds) || pdfIds.some((id) => !mongoose.Types.ObjectId.isValid(String(id)))) {
+      return res.status(400).json({ message: 'Invalid document ID in selection' });
     }
 
     checkResearchRateLimit(req.user._id);
@@ -60,22 +77,39 @@ export const listResearchSessions = async (req, res) => {
       .limit(30);
     res.json({ sessions });
   } catch (error) {
-    res.status(500).json({ message: 'Failed to list research sessions', error: error.message });
+    res.status(500).json({
+      message: 'Failed to list research sessions',
+      ...(isProd() ? {} : { error: error.message }),
+    });
   }
 };
 
 export const getResearchSession = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid research session ID' });
+    }
     const session = await ResearchSession.findOne({ _id: req.params.id, userId: req.user._id });
     if (!session) return res.status(404).json({ message: 'Research session not found' });
     res.json({ session });
   } catch (error) {
-    res.status(500).json({ message: 'Failed to fetch research session', error: error.message });
+    res.status(500).json({
+      message: 'Failed to fetch research session',
+      ...(isProd() ? {} : { error: error.message }),
+    });
   }
 };
 
 export const verifyResearchSession = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid research session ID' });
+    }
+    const session = await ResearchSession.findOne({ _id: req.params.id, userId: req.user._id });
+    if (!session) {
+      return res.status(404).json({ message: 'Research session not found' });
+    }
+
     checkResearchRateLimit(req.user._id);
 
     setImmediate(() => {

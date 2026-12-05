@@ -1,6 +1,8 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import multer from 'multer';
+import mongoose from 'mongoose';
 import { fileURLToPath } from 'url';
 import Pdf from '../models/Pdf.js';
 import Conversation from '../models/Conversation.js';
@@ -12,15 +14,35 @@ import { progressManager } from '../utils/progressManager.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const isProd = () => process.env.NODE_ENV === 'production';
+
+const safeUnlink = (filePath) => {
+  if (!filePath) return;
+  try {
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+  } catch (err) {
+    console.warn('[pdfController] Failed to clean up temporary file:', err.message);
+  }
+};
+
+const getTempUploadDir = () => {
+  if (process.env.UPLOAD_DIR) {
+    return path.resolve(__dirname, '..', process.env.UPLOAD_DIR);
+  }
+  return path.join(os.tmpdir(), 'documind-uploads');
+};
 
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const uploadDir = path.join(__dirname, '..', process.env.UPLOAD_DIR || 'uploads');
+  destination: (_req, _file, cb) => {
+    const uploadDir = getTempUploadDir();
     fs.mkdirSync(uploadDir, { recursive: true });
     cb(null, uploadDir);
   },
-  filename: (req, file, cb) => {
-    const sanitizedName = file.originalname.replace(/[^a-zA-Z0-9._\- ]/g, '_');
+  filename: (_req, file, cb) => {
+    const baseName = path.basename(file.originalname || 'document');
+    const sanitizedName = baseName.replace(/[^a-zA-Z0-9._\- ]/g, '_');
     const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
     cb(null, `${uniqueSuffix}-${sanitizedName}`);
   },
@@ -75,133 +97,134 @@ const processSingleFile = async (file, userId, options = {}) => {
     });
   };
 
-  emitStage('uploading', 5, `Checking content for "${file.originalname}"...`);
-
-  // Content-based cryptographic deduplication
-  const contentHash = computeFileHash(filePath);
-  const existing = await Pdf.findOne({
-    userId,
-    contentHash,
-    status: 'completed',
-  });
-
-  if (existing) {
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    emitStage('completed', 100, `"${file.originalname}" was already indexed (content verified).`);
-    return {
-      pdf: existing,
-      chunkCount: existing.chunkCount,
-      isDuplicate: true,
-      message: `"${file.originalname}" was already uploaded and indexed.`,
-    };
-  }
-
-  // 1. Text Extraction
-  emitStage('extracting', 15, `Extracting text from "${file.originalname}"...`);
-  const tExtractStart = Date.now();
-  let extractionResult;
   try {
-    extractionResult = await extractDocumentContent(filePath, file.originalname, file.mimetype);
-  } catch (extractErr) {
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    emitStage('failed', 0, `Extraction failed: ${extractErr.message}`);
-    throw extractErr;
-  }
-  const extractionMs = Date.now() - tExtractStart;
+    emitStage('uploading', 5, `Checking content for "${file.originalname}"...`);
 
-  const { sections, metadata } = extractionResult;
-
-  // 2. Chunking
-  emitStage('chunking', 35, `Splitting "${file.originalname}" into semantic chunks...`);
-  const tChunkStart = Date.now();
-  const chunks = chunkDocumentSections(sections, file.originalname);
-  const chunkingMs = Date.now() - tChunkStart;
-
-  if (!chunks.length) {
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    if (metadata.isScannedPdf) {
-      throw new Error(
-        'No text could be extracted from this PDF. It appears to be a scanned document, which requires OCR (OCR is not supported).'
-      );
-    }
-    throw new Error(`No text could be extracted from "${file.originalname}". The file may be empty or unreadable.`);
-  }
-
-  // Create database record with 'processing' status
-  const pdfDoc = await Pdf.create({
-    userId,
-    filename: file.filename,
-    originalName: file.originalname,
-    path: `uploads/${file.filename}`,
-    size: file.size,
-    contentHash,
-    fileType: metadata.fileType || 'pdf',
-    pageCount: metadata.pageCount || 0,
-    slideCount: metadata.slideCount || 0,
-    sheetCount: metadata.sheetCount || 0,
-    rowCount: metadata.rowCount || 0,
-    chunkCount: chunks.length,
-    status: 'processing',
-  });
-
-  // 3. Embedding Generation
-  emitStage('embedding', 50, `Generating Gemini embeddings for ${chunks.length} chunks...`, {
-    chunksCompleted: 0,
-    totalChunks: chunks.length,
-  });
-
-  const tEmbedStart = Date.now();
-  try {
-    const vectors = await buildEmbeddingChunks(chunks, pdfDoc._id, userId, file.originalname, {
-      onProgress: ({ completed, total }) => {
-        emitStage(
-          'embedding',
-          50 + Math.round((completed / total) * 35),
-          `Embedding "${file.originalname}" (${completed}/${total} chunks)...`,
-          { chunksCompleted: completed, totalChunks: total }
-        );
-      },
+    // Content-based cryptographic deduplication
+    const contentHash = computeFileHash(filePath);
+    const existing = await Pdf.findOne({
+      userId,
+      contentHash,
+      status: 'completed',
     });
-    const embeddingMs = Date.now() - tEmbedStart;
 
-    // 4. Saving and Indexing
-    emitStage('indexing', 90, `Persisting ${vectors.length} vectors in MongoDB Atlas...`);
-    const tIndexStart = Date.now();
-    await vectorStore.removeByPdfId(pdfDoc._id);
-    await vectorStore.addMany(vectors);
-    const indexingMs = Date.now() - tIndexStart;
+    if (existing) {
+      emitStage('completed', 100, `"${file.originalname}" was already indexed (content verified).`);
+      return {
+        pdf: existing,
+        chunkCount: existing.chunkCount,
+        isDuplicate: true,
+        message: `"${file.originalname}" was already uploaded and indexed.`,
+      };
+    }
 
-    const totalMs = Date.now() - tTotalStart;
-    console.log(
-      `[Pipeline Stats] ${file.originalname}: extract=${extractionMs}ms chunk=${chunkingMs}ms embed=${embeddingMs}ms index=${indexingMs}ms total=${totalMs}ms`
-    );
+    // 1. Text Extraction
+    emitStage('extracting', 15, `Extracting text from "${file.originalname}"...`);
+    const tExtractStart = Date.now();
+    let extractionResult;
+    try {
+      extractionResult = await extractDocumentContent(filePath, file.originalname, file.mimetype);
+    } catch (extractErr) {
+      emitStage('failed', 0, `Extraction failed: ${extractErr.message}`);
+      throw extractErr;
+    }
+    const extractionMs = Date.now() - tExtractStart;
 
-    pdfDoc.status = 'completed';
-    pdfDoc.processingStats = {
-      extractionMs,
-      chunkingMs,
-      embeddingMs,
-      indexingMs,
-      totalMs,
-    };
-    await pdfDoc.save();
+    const { sections, metadata } = extractionResult;
 
-    emitStage('completed', 100, `"${file.originalname}" indexed successfully (${chunks.length} chunks).`);
+    // 2. Chunking
+    emitStage('chunking', 35, `Splitting "${file.originalname}" into semantic chunks...`);
+    const tChunkStart = Date.now();
+    const chunks = chunkDocumentSections(sections, file.originalname);
+    const chunkingMs = Date.now() - tChunkStart;
 
-    return {
-      pdf: pdfDoc,
+    if (!chunks.length) {
+      if (metadata.isScannedPdf) {
+        throw new Error(
+          'No text could be extracted from this PDF. It appears to be a scanned document, which requires OCR (OCR is not supported).'
+        );
+      }
+      throw new Error(`No text could be extracted from "${file.originalname}". The file may be empty or unreadable.`);
+    }
+
+    // Create database record with 'processing' status (chunks/vectors live in MongoDB; temp file is removed after indexing)
+    const pdfDoc = await Pdf.create({
+      userId,
+      filename: file.filename,
+      originalName: file.originalname,
+      path: `mongodb://chunks/${file.filename}`,
+      size: file.size,
+      contentHash,
+      fileType: metadata.fileType || 'pdf',
+      pageCount: metadata.pageCount || 0,
+      slideCount: metadata.slideCount || 0,
+      sheetCount: metadata.sheetCount || 0,
+      rowCount: metadata.rowCount || 0,
       chunkCount: chunks.length,
-      isDuplicate: false,
-      processingStats: pdfDoc.processingStats,
-      ocrNotice: metadata.isScannedPdf ? 'Scanned document may require OCR for full text.' : undefined,
-    };
-  } catch (embedError) {
-    console.error(`Embedding failed for ${file.originalname}:`, embedError.message);
-    await Pdf.findByIdAndDelete(pdfDoc._id);
-    await vectorStore.removeByPdfId(pdfDoc._id);
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    emitStage('failed', 0, `Embedding failed: ${embedError.message}`);
-    throw new Error(`Embedding generation failed: ${embedError.message}`);
+      status: 'processing',
+    });
+
+    // 3. Embedding Generation
+    emitStage('embedding', 50, `Generating Gemini embeddings for ${chunks.length} chunks...`, {
+      chunksCompleted: 0,
+      totalChunks: chunks.length,
+    });
+
+    const tEmbedStart = Date.now();
+    try {
+      const vectors = await buildEmbeddingChunks(chunks, pdfDoc._id, userId, file.originalname, {
+        onProgress: ({ completed, total }) => {
+          emitStage(
+            'embedding',
+            50 + Math.round((completed / total) * 35),
+            `Embedding "${file.originalname}" (${completed}/${total} chunks)...`,
+            { chunksCompleted: completed, totalChunks: total }
+          );
+        },
+      });
+      const embeddingMs = Date.now() - tEmbedStart;
+
+      // 4. Saving and Indexing
+      emitStage('indexing', 90, `Persisting ${vectors.length} vectors in MongoDB Atlas...`);
+      const tIndexStart = Date.now();
+      await vectorStore.removeByPdfId(pdfDoc._id);
+      await vectorStore.addMany(vectors);
+      const indexingMs = Date.now() - tIndexStart;
+
+      const totalMs = Date.now() - tTotalStart;
+      console.log(
+        `[Pipeline Stats] ${file.originalname}: extract=${extractionMs}ms chunk=${chunkingMs}ms embed=${embeddingMs}ms index=${indexingMs}ms total=${totalMs}ms`
+      );
+
+      pdfDoc.status = 'completed';
+      pdfDoc.processingStats = {
+        extractionMs,
+        chunkingMs,
+        embeddingMs,
+        indexingMs,
+        totalMs,
+      };
+      await pdfDoc.save();
+
+      emitStage('completed', 100, `"${file.originalname}" indexed successfully (${chunks.length} chunks).`);
+
+      return {
+        pdf: pdfDoc,
+        chunkCount: chunks.length,
+        isDuplicate: false,
+        processingStats: pdfDoc.processingStats,
+        ocrNotice: metadata.isScannedPdf ? 'Scanned document may require OCR for full text.' : undefined,
+      };
+    } catch (embedError) {
+      console.error(`Embedding failed for ${file.originalname}:`, embedError.message);
+      await Pdf.findByIdAndDelete(pdfDoc._id);
+      await vectorStore.removeByPdfId(pdfDoc._id);
+      emitStage('failed', 0, `Embedding failed: ${embedError.message}`);
+      throw new Error(`Embedding generation failed: ${embedError.message}`);
+    }
+  } finally {
+    // Always clean up temporary uploaded file so ephemeral disk on Render is never exhausted
+    safeUnlink(filePath);
   }
 };
 
@@ -211,6 +234,16 @@ const processSingleFile = async (file, userId, options = {}) => {
 export const uploadPdf = async (req, res) => {
   upload.any()(req, res, async (err) => {
     if (err) {
+      if (err instanceof multer.MulterError) {
+        const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+        const msg =
+          err.code === 'LIMIT_FILE_SIZE'
+            ? 'Uploaded file exceeds the maximum allowed size limit.'
+            : err.code === 'LIMIT_FILE_COUNT'
+            ? 'Maximum 10 files can be uploaded at once.'
+            : err.message;
+        return res.status(status).json({ message: msg });
+      }
       return res.status(400).json({ message: err.message });
     }
 
@@ -306,7 +339,11 @@ export const uploadPdf = async (req, res) => {
         error: error.message,
       });
       progressManager.cleanup(jobId);
-      res.status(500).json({ jobId, message: 'Document upload failed', error: error.message });
+      res.status(500).json({
+        jobId,
+        message: 'Document upload failed',
+        ...(isProd() ? {} : { error: error.message }),
+      });
     }
   });
 };
@@ -316,6 +353,9 @@ export const uploadPdf = async (req, res) => {
  */
 export const streamUploadProgress = (req, res) => {
   const { jobId } = req.params;
+  if (!jobId) {
+    return res.status(400).json({ message: 'jobId is required' });
+  }
 
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
@@ -336,26 +376,29 @@ export const listPdfs = async (req, res) => {
     const pdfs = await Pdf.find({ userId: req.user._id }).sort({ createdAt: -1 });
     res.json({ pdfs, documents: pdfs });
   } catch (error) {
-    res.status(500).json({ message: 'Failed to load documents', error: error.message });
+    res.status(500).json({
+      message: 'Failed to load documents',
+      ...(isProd() ? {} : { error: error.message }),
+    });
   }
 };
 
 export const deletePdf = async (req, res) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid document ID' });
+    }
+
     const pdf = await Pdf.findOneAndDelete({ _id: req.params.id, userId: req.user._id });
     if (!pdf) return res.status(404).json({ message: 'Document not found' });
 
     // Remove from MongoDB vector store
     await vectorStore.removeByPdfId(pdf._id);
 
-    // Clean up physical file on disk
-    const absolutePath = path.resolve(__dirname, '..', pdf.path);
-    if (fs.existsSync(absolutePath)) {
-      try {
-        fs.unlinkSync(absolutePath);
-      } catch (unlinkErr) {
-        console.warn('Could not remove file on disk:', unlinkErr.message);
-      }
+    // Clean up physical file on disk if it exists locally (legacy records)
+    if (pdf.path && !pdf.path.startsWith('mongodb://')) {
+      const absolutePath = path.resolve(__dirname, '..', pdf.path);
+      safeUnlink(absolutePath);
     }
 
     // Clean up associated conversations
@@ -368,6 +411,9 @@ export const deletePdf = async (req, res) => {
 
     res.json({ message: 'Document deleted successfully' });
   } catch (error) {
-    res.status(500).json({ message: 'Failed to delete document', error: error.message });
+    res.status(500).json({
+      message: 'Failed to delete document',
+      ...(isProd() ? {} : { error: error.message }),
+    });
   }
 };

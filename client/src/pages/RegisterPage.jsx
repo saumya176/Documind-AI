@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import { api, getErrorMessage } from '../services/api';
 import DocuMindLogo from '../components/DocuMindLogo';
 import AuthVisualPanel from '../components/auth/AuthVisualPanel';
 
@@ -27,12 +27,12 @@ const RegisterPage = ({ setUser }) => {
 
     setLoading(true);
     try {
-      const res = await axios.post('/api/auth/register', form);
+      const res = await api.post('/api/auth/register', form);
       localStorage.setItem('token', res.data.token);
       setUser(res.data.user);
       navigate('/chat');
     } catch (err) {
-      setError(err.response?.data?.message || 'Registration failed. Please try again.');
+      setError(getErrorMessage(err, 'Registration failed. Please try again.'));
     } finally {
       setLoading(false);
     }

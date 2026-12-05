@@ -16,9 +16,15 @@ const EXPECTED_DIMENSIONS = 3072;
 
 const assertApiKey = () => {
   if (!process.env.GEMINI_API_KEY) {
-    throw new Error('GEMINI_API_KEY is missing. Add it to backend/.env');
+    throw new Error('GEMINI_API_KEY is missing. Set it in your environment configuration.');
   }
 };
+
+/**
+ * Redact API keys from error objects/messages before logging or rethrowing.
+ */
+const redactApiKey = (text = '') =>
+  String(text).replace(/([?&]key=)[^&\s"']+/gi, '$1[REDACTED]');
 
 /**
  * Compute stable cryptographic hash for chunk content and configuration.
@@ -50,8 +56,13 @@ const withRetry = async (fn, retries = MAX_RETRIES) => {
     } catch (err) {
       const status = err.response?.status;
       const apiMessage = err.response?.data?.error?.message;
+      if (err.config?.url) {
+        err.config.url = redactApiKey(err.config.url);
+      }
       if (apiMessage) {
-        err.message = `${apiMessage} (status ${status || err.response?.status})`;
+        err.message = redactApiKey(`${apiMessage} (status ${status || err.response?.status})`);
+      } else if (err.message) {
+        err.message = redactApiKey(err.message);
       }
 
       if (isRetryableStatus(status) && attempt < retries) {
@@ -59,7 +70,7 @@ const withRetry = async (fn, retries = MAX_RETRIES) => {
         const jitter = Math.floor(Math.random() * 600);
         const delay = Math.min(1500 * 2 ** attempt + jitter, 15000);
         console.warn(
-          `[Gemini] HTTP ${status} on attempt ${attempt + 1}/${retries}: ${apiMessage || err.message}, retrying in ${delay}ms...`
+          `[Gemini] HTTP ${status} on attempt ${attempt + 1}/${retries}: ${redactApiKey(apiMessage || err.message)}, retrying in ${delay}ms...`
         );
         await new Promise((r) => setTimeout(r, delay));
         lastErr = err;
@@ -306,7 +317,7 @@ const extractJsonFromText = (text) => {
 
 export const geminiJsonRequest = async ({ model, prompt, config = {} }) => {
   const result = await geminiRequest({
-    model: model || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+    model: model || process.env.GEMINI_MODEL || 'gemini-2.5-flash',
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     config: {
       temperature: 0.2,
@@ -346,7 +357,7 @@ User Query: ${query}
 Expanded Keywords:`;
 
     const result = await geminiRequest({
-      model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       config: { temperature: 0.3 },
     });
