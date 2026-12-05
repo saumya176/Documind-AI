@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import axios from 'axios';
+import { api, getApiUrl, getErrorMessage } from '../services/api';
 import { useSpeech } from '../hooks/useSpeech';
 import SlideVisual from '../components/SlideVisual';
 import InteractiveQuizPanel from '../components/InteractiveQuizPanel';
@@ -379,6 +379,7 @@ const LessonPage = ({ user, setUser }) => {
   const [genProgress, setGenProgress] = useState(null);
   const [lesson, setLesson] = useState(null);
   const [error, setError] = useState('');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   // Video Export state
   const [exporting, setExporting] = useState(false);
@@ -396,7 +397,6 @@ const LessonPage = ({ user, setUser }) => {
   const { supported, status, captionWord, speak, pause, resume, stop, replay } = useSpeech();
 
   const token = localStorage.getItem('token');
-  const authHeader = { Authorization: `Bearer ${token}` };
 
   const lessonRef = useRef(null);
   const rateRef = useRef(playbackRate);
@@ -404,14 +404,14 @@ const LessonPage = ({ user, setUser }) => {
   rateRef.current = playbackRate;
 
   useEffect(() => {
-    axios
-      .get('/api/pdf', { headers: authHeader })
+    api
+      .get('/api/pdf')
       .then((r) => {
         const list = r.data.pdfs || [];
         setPdfs(list);
         if (list.length > 0) setSelectedPdfId(list[0]._id);
       })
-      .catch(() => setError('Failed to load your documents.'));
+      .catch((err) => setError(getErrorMessage(err, 'Failed to load your documents.')));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -526,7 +526,9 @@ const LessonPage = ({ user, setUser }) => {
     let evtSource = null;
 
     try {
-      evtSource = new EventSource(`/api/lessons/progress/${jobId}?token=${encodeURIComponent(token || '')}`);
+      evtSource = new EventSource(
+        getApiUrl(`/api/lessons/progress/${jobId}?token=${encodeURIComponent(token || '')}`)
+      );
       evtSource.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
@@ -540,16 +542,16 @@ const LessonPage = ({ user, setUser }) => {
     }
 
     try {
-      const res = await axios.post(
+      const res = await api.post(
         '/api/lessons/generate',
         { pdfId: selectedPdfId, duration, jobId },
-        { headers: authHeader, timeout: 300000 }
+        { timeout: 300000 }
       );
       setLesson(res.data.lesson);
+      setSidebarOpen(false);
     } catch (err) {
       setError(
-        err.response?.data?.message ||
-          'Presentation generation failed. Please try again.'
+        getErrorMessage(err, 'Presentation generation failed. Please try again.')
       );
     } finally {
       if (evtSource) evtSource.close();
@@ -572,17 +574,16 @@ const LessonPage = ({ user, setUser }) => {
 
     let evtSource = null;
     try {
-      const startRes = await axios.post(
-        '/api/lessons/export/start',
-        { lessonData: lesson, pdfId: targetPdfId },
-        { headers: authHeader }
-      );
+      const startRes = await api.post('/api/lessons/export/start', {
+        lessonData: lesson,
+        pdfId: targetPdfId,
+      });
       const { exportId } = startRes.data;
       if (!exportId) throw new Error('Server did not return an exportId.');
 
       await new Promise((resolve, reject) => {
         evtSource = new EventSource(
-          `/api/lessons/export/progress/${exportId}?token=${encodeURIComponent(token || '')}`
+          getApiUrl(`/api/lessons/export/progress/${exportId}?token=${encodeURIComponent(token || '')}`)
         );
 
         evtSource.onmessage = (event) => {
@@ -610,8 +611,7 @@ const LessonPage = ({ user, setUser }) => {
       });
 
       setExportProgress('Downloading MP4…');
-      const dlRes = await axios.get(`/api/lessons/export/download/${exportId}`, {
-        headers: authHeader,
+      const dlRes = await api.get(`/api/lessons/export/download/${exportId}`, {
         responseType: 'blob',
         timeout: 180000,
       });
@@ -664,9 +664,21 @@ const LessonPage = ({ user, setUser }) => {
   const isPaused = status === 'paused';
 
   return (
-    <div className="flex h-screen bg-[#FAF8F5] text-[#1E2433] font-sans overflow-hidden">
+    <div className="flex h-screen bg-[#FAF8F5] text-[#1E2433] font-sans overflow-hidden relative">
+      {/* Mobile Sidebar Backdrop */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 bg-black/40 backdrop-blur-xs z-30 lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
       {/* ══ Sidebar ══════════════════════════════════════════════════════════ */}
-      <aside className="w-[300px] bg-white flex flex-col border-r border-[#E5E0D5] shrink-0 overflow-hidden">
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 w-[300px] max-w-[85vw] bg-white flex flex-col border-r border-[#E5E0D5] shrink-0 overflow-hidden transition-transform duration-300 lg:static lg:translate-x-0 ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
         {/* Header / Nav */}
         <div className="p-4 flex items-center justify-between border-b border-[#E5E0D5]">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -816,7 +828,10 @@ const LessonPage = ({ user, setUser }) => {
                 index={i}
                 isActive={viewMode === 'slides' && activeSlide === i}
                 isPlaying={isPlaying && activeSlide === i}
-                onClick={() => goToSlide(i)}
+                onClick={() => {
+                  goToSlide(i);
+                  setSidebarOpen(false);
+                }}
               />
             ))}
           </div>
@@ -824,11 +839,21 @@ const LessonPage = ({ user, setUser }) => {
       </aside>
 
       {/* ══ Main Area ════════════════════════════════════════════════════════ */}
-      <main className="flex-1 flex flex-col h-full overflow-hidden">
+      <main className="flex-1 flex flex-col h-full overflow-hidden min-w-0">
         {/* Top Header */}
-        <header className="h-14 border-b border-[#E5E0D5] flex items-center justify-between px-6 shrink-0 bg-white/90 backdrop-blur z-10">
-          <div className="min-w-0 flex items-center gap-3">
-            <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 shrink-0" />
+        <header className="h-14 border-b border-[#E5E0D5] flex items-center justify-between gap-3 px-4 md:px-6 shrink-0 bg-white/90 backdrop-blur z-10">
+          <div className="min-w-0 flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className="lg:hidden p-1.5 rounded-lg text-[#5B6478] hover:text-[#1E2433] hover:bg-[#FAF8F5] transition"
+              aria-label="Open studio sidebar"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+            <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 shrink-0 hidden sm:inline-block" />
             <h1 className="text-sm md:text-base font-bold text-[#1E2433] truncate">
               {lesson ? lesson.title : 'DocuMind AI — Presentation Studio'}
             </h1>

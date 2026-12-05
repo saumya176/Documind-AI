@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import axios from 'axios';
+import { api, getErrorMessage } from '../services/api';
 
 const STATUS_COLORS = {
   SUPPORTED: 'bg-green-900/40 text-green-300 border-green-700',
@@ -46,6 +46,7 @@ const ResearchPage = ({ user, setUser }) => {
   const [session, setSession] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [loadingInit, setLoadingInit] = useState(true);
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState('');
   const [expandedCitation, setExpandedCitation] = useState(null);
@@ -61,19 +62,27 @@ const ResearchPage = ({ user, setUser }) => {
   }, [session]);
 
   const loadPdfs = async () => {
-    const res = await axios.get('/api/pdf', { headers: { Authorization: `Bearer ${token}` } });
+    const res = await api.get('/api/pdf');
     setPdfs(res.data.pdfs || []);
   };
 
   const loadSessions = async () => {
-    const res = await axios.get('/api/research', { headers: { Authorization: `Bearer ${token}` } });
+    const res = await api.get('/api/research');
     setSessions(res.data.sessions || []);
   };
 
   useEffect(() => {
-    if (!token) return;
-    loadPdfs().catch(console.error);
-    loadSessions().catch(console.error);
+    if (!token) {
+      setLoadingInit(false);
+      return;
+    }
+    setLoadingInit(true);
+    Promise.all([loadPdfs(), loadSessions()])
+      .catch((err) => {
+        console.error(err);
+        setError(getErrorMessage(err, 'Failed to load documents or research history.'));
+      })
+      .finally(() => setLoadingInit(false));
   }, [token]);
 
   useEffect(() => {
@@ -82,15 +91,13 @@ const ResearchPage = ({ user, setUser }) => {
 
     const interval = setInterval(async () => {
       try {
-        const res = await axios.get(`/api/research/${session._id}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+        const res = await api.get(`/api/research/${session._id}`);
         setSession(res.data.session);
         if (['completed', 'failed', 'verified'].includes(res.data.session.status)) {
           clearInterval(interval);
           setLoading(false);
           setVerifying(false);
-          loadSessions();
+          loadSessions().catch(console.error);
         }
       } catch (pollError) {
         console.error(pollError);
@@ -120,14 +127,13 @@ const ResearchPage = ({ user, setUser }) => {
 
     setLoading(true);
     try {
-      const res = await axios.post(
-        '/api/research',
-        { question: question.trim(), pdfIds: selectedPdfIds },
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
+      const res = await api.post('/api/research', {
+        question: question.trim(),
+        pdfIds: selectedPdfIds,
+      });
       setSession(res.data.session);
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to start research.');
+      setError(getErrorMessage(err, 'Failed to start research.'));
       setLoading(false);
     }
   };
@@ -137,15 +143,11 @@ const ResearchPage = ({ user, setUser }) => {
     setVerifying(true);
     setError('');
     try {
-      await axios.post(`/api/research/${session._id}/verify`, {}, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const res = await axios.get(`/api/research/${session._id}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      await api.post(`/api/research/${session._id}/verify`, {});
+      const res = await api.get(`/api/research/${session._id}`);
       setSession(res.data.session);
     } catch (err) {
-      setError(err.response?.data?.message || 'Verification failed to start.');
+      setError(getErrorMessage(err, 'Verification failed to start.'));
       setVerifying(false);
     }
   };
@@ -159,14 +161,17 @@ const ResearchPage = ({ user, setUser }) => {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800 px-6 py-4 flex items-center justify-between">
+      <header className="border-b border-slate-800 px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">AI Research Mode</h1>
           <p className="text-sm text-slate-400">Compare insights across 2–20 uploaded documents</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <Link to="/chat" className="text-sm px-3 py-2 rounded-lg border border-slate-700 hover:bg-slate-900">
             Standard Chat
+          </Link>
+          <Link to="/lesson" className="text-sm px-3 py-2 rounded-lg border border-slate-700 hover:bg-slate-900">
+            Lesson Studio
           </Link>
           <button onClick={logout} className="text-sm px-3 py-2 rounded-lg border border-slate-700 hover:bg-slate-900">
             Logout ({user?.name})
@@ -179,6 +184,14 @@ const ResearchPage = ({ user, setUser }) => {
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
             <h2 className="font-semibold mb-2">Select Documents ({selectedPdfIds.length}/20)</h2>
             <p className="text-xs text-slate-400 mb-3">Choose at least 2 documents for cross-document research.</p>
+            {loadingInit ? (
+              <p className="text-xs text-slate-400 py-4">Loading documents...</p>
+            ) : pdfs.length === 0 ? (
+              <div className="text-xs text-slate-400 py-4">
+                No documents uploaded yet.{' '}
+                <Link to="/chat" className="text-cyan-400 hover:underline">Upload documents in Chat</Link>.
+              </div>
+            ) : (
             <div className="space-y-2 max-h-[420px] overflow-y-auto custom-scrollbar">
               {pdfs.map((pdf) => {
                 const selected = selectedPdfIds.includes(pdf._id);
@@ -207,20 +220,27 @@ const ResearchPage = ({ user, setUser }) => {
                 );
               })}
             </div>
+            )}
           </div>
 
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
             <h2 className="font-semibold mb-2">Recent Research</h2>
+            {sessions.length === 0 ? (
+              <p className="text-xs text-slate-500 py-2">No research sessions yet.</p>
+            ) : (
             <div className="space-y-2 max-h-56 overflow-y-auto custom-scrollbar">
               {sessions.map((s) => (
                 <button
                   key={s._id}
                   type="button"
                   onClick={async () => {
-                    const res = await axios.get(`/api/research/${s._id}`, {
-                      headers: { Authorization: `Bearer ${token}` },
-                    });
-                    setSession(res.data.session);
+                    try {
+                      setError('');
+                      const res = await api.get(`/api/research/${s._id}`);
+                      setSession(res.data.session);
+                    } catch (err) {
+                      setError(getErrorMessage(err, 'Failed to load research session.'));
+                    }
                   }}
                   className="w-full text-left p-2 rounded-lg border border-slate-800 hover:border-slate-600"
                 >
@@ -229,6 +249,7 @@ const ResearchPage = ({ user, setUser }) => {
                 </button>
               ))}
             </div>
+            )}
           </div>
         </aside>
 

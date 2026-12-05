@@ -1,8 +1,11 @@
+import mongoose from 'mongoose';
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
 import Pdf from '../models/Pdf.js';
 import { embedQuery, geminiRequest, expandQuery } from '../utils/gemini.js';
 import { vectorStore } from '../utils/vectorStore.js';
+
+const isProd = () => process.env.NODE_ENV === 'production';
 
 // Merge chunks that are adjacent in the original document
 const mergeRetrievedChunks = (chunks) => {
@@ -98,50 +101,67 @@ export const getConversations = async (req, res) => {
   try {
     const { pdfId } = req.query;
     const filter = { userId: req.user._id };
-    
+
     if (pdfId === 'all') {
       filter.pdfId = null;
     } else if (pdfId) {
+      if (!mongoose.Types.ObjectId.isValid(String(pdfId))) {
+        return res.status(400).json({ message: 'Invalid document ID' });
+      }
       filter.pdfId = pdfId;
     }
 
     const conversations = await Conversation.find(filter).sort({ createdAt: -1 });
     res.json({ conversations });
   } catch (error) {
-    res.status(500).json({ message: 'Failed to fetch conversations', error: error.message });
+    res.status(500).json({
+      message: 'Failed to fetch conversations',
+      ...(isProd() ? {} : { error: error.message }),
+    });
   }
 };
 
 export const createConversation = async (req, res) => {
   try {
-    const { pdfId, title } = req.body;
-    
-    const targetPdfId = pdfId === 'all' ? null : pdfId;
+    const { pdfId, title } = req.body || {};
+
+    const targetPdfId = !pdfId || pdfId === 'all' ? null : pdfId;
 
     if (targetPdfId) {
+      if (!mongoose.Types.ObjectId.isValid(String(targetPdfId))) {
+        return res.status(400).json({ message: 'Invalid document ID' });
+      }
       const pdfExists = await Pdf.findOne({ _id: targetPdfId, userId: req.user._id });
       if (!pdfExists) {
         return res.status(404).json({ message: 'PDF not found or unauthorized' });
       }
     }
 
+    const cleanTitle = typeof title === 'string' && title.trim() ? title.trim().slice(0, 120) : 'New Chat';
+
     const conversation = await Conversation.create({
       userId: req.user._id,
       pdfId: targetPdfId,
-      title: title || 'New Chat',
+      title: cleanTitle,
     });
 
     res.status(201).json({ conversation });
   } catch (error) {
-    res.status(500).json({ message: 'Failed to create conversation', error: error.message });
+    res.status(500).json({
+      message: 'Failed to create conversation',
+      ...(isProd() ? {} : { error: error.message }),
+    });
   }
 };
 
 export const deleteConversation = async (req, res) => {
   try {
     const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid conversation ID' });
+    }
     const conversation = await Conversation.findOneAndDelete({ _id: id, userId: req.user._id });
-    
+
     if (!conversation) {
       return res.status(404).json({ message: 'Conversation not found' });
     }
@@ -149,22 +169,28 @@ export const deleteConversation = async (req, res) => {
     await Message.deleteMany({ conversationId: id });
     res.json({ message: 'Conversation deleted successfully' });
   } catch (error) {
-    res.status(500).json({ message: 'Failed to delete conversation', error: error.message });
+    res.status(500).json({
+      message: 'Failed to delete conversation',
+      ...(isProd() ? {} : { error: error.message }),
+    });
   }
 };
 
 export const renameConversation = async (req, res) => {
   try {
     const { id } = req.params;
-    const { title } = req.body;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid conversation ID' });
+    }
+    const { title } = req.body || {};
 
-    if (!title) {
+    if (typeof title !== 'string' || !title.trim()) {
       return res.status(400).json({ message: 'Title is required' });
     }
 
     const conversation = await Conversation.findOneAndUpdate(
       { _id: id, userId: req.user._id },
-      { title },
+      { title: title.trim().slice(0, 120) },
       { new: true }
     );
 
@@ -174,15 +200,21 @@ export const renameConversation = async (req, res) => {
 
     res.json({ conversation });
   } catch (error) {
-    res.status(500).json({ message: 'Failed to rename conversation', error: error.message });
+    res.status(500).json({
+      message: 'Failed to rename conversation',
+      ...(isProd() ? {} : { error: error.message }),
+    });
   }
 };
 
 export const getMessages = async (req, res) => {
   try {
     const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid conversation ID' });
+    }
     const conversation = await Conversation.findOne({ _id: id, userId: req.user._id });
-    
+
     if (!conversation) {
       return res.status(404).json({ message: 'Conversation not found' });
     }
@@ -190,7 +222,10 @@ export const getMessages = async (req, res) => {
     const messages = await Message.find({ conversationId: id }).sort({ createdAt: 1 });
     res.json({ messages });
   } catch (error) {
-    res.status(500).json({ message: 'Failed to fetch messages', error: error.message });
+    res.status(500).json({
+      message: 'Failed to fetch messages',
+      ...(isProd() ? {} : { error: error.message }),
+    });
   }
 };
 
@@ -198,9 +233,18 @@ export const sendMessage = async (req, res) => {
   console.time('Total Chat Time');
   try {
     const { id } = req.params;
-    const { content } = req.body;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid conversation ID' });
+    }
+    const { content } = req.body || {};
 
-    if (!content) return res.status(400).json({ message: 'Message content is required' });
+    if (typeof content !== 'string' || !content.trim()) {
+      return res.status(400).json({ message: 'Message content is required' });
+    }
+    const trimmedContent = content.trim();
+    if (trimmedContent.length > 16000) {
+      return res.status(400).json({ message: 'Message content is too long (max 16,000 characters)' });
+    }
 
     const conversation = await Conversation.findOne({ _id: id, userId: req.user._id });
     if (!conversation) {
@@ -209,13 +253,11 @@ export const sendMessage = async (req, res) => {
 
     // Auto-generate title if this is the first message and title is default
     if (conversation.title === 'New Chat') {
-      const generatedTitle = content.length > 30 ? content.substring(0, 30) + '...' : content;
+      const generatedTitle =
+        trimmedContent.length > 30 ? trimmedContent.substring(0, 30) + '...' : trimmedContent;
       conversation.title = generatedTitle;
       await conversation.save();
     }
-
-    console.log(`\n--- NEW MESSAGE IN CONV ${id} ---`);
-    console.log(`User Message: ${content}`);
 
     const targetPdfId = conversation.pdfId ? conversation.pdfId.toString() : 'all';
 
@@ -223,28 +265,19 @@ export const sendMessage = async (req, res) => {
     const userMessage = await Message.create({
       conversationId: id,
       role: 'user',
-      content
+      content: trimmedContent,
     });
 
     // 2. RAG Pipeline
-    console.time('Query Expansion Time');
-    const expandedQ = await expandQuery(content);
-    console.timeEnd('Query Expansion Time');
-    console.log(`Expanded Query: ${expandedQ}`);
-
-    console.time('Query Embedding Time');
+    const expandedQ = await expandQuery(trimmedContent);
     const queryEmbedding = await embedQuery(expandedQ);
-    console.timeEnd('Query Embedding Time');
-
-    console.time('Vector DB Search Time');
     const retrievedChunksRaw = await vectorStore.search(
       expandedQ,
       queryEmbedding,
-      8,
+      Number(process.env.TOP_K || 8),
       req.user._id,
       targetPdfId
     );
-    console.timeEnd('Vector DB Search Time');
 
     // Fetch neighbours (chunk - 1 and chunk + 1) in a single batch query
     const neighborMap = await vectorStore.getNeighbors(retrievedChunksRaw);
@@ -310,7 +343,7 @@ export const sendMessage = async (req, res) => {
     const systemInstruction = buildSystemInstruction(contextStr);
     
     // In gemini-2.5-flash / flash-latest, you can pass system instructions, but for simplicity we prepend it to the final user prompt if there is no system instructions arg in our helper.
-    const finalUserPrompt = `${systemInstruction}\n\nUser Question:\n${content}`;
+    const finalUserPrompt = `${systemInstruction}\n\nUser Question:\n${trimmedContent}`;
     
     const contents = [
       ...geminiHistory,
@@ -320,16 +353,12 @@ export const sendMessage = async (req, res) => {
     let answerContent = "I couldn't find this information in the uploaded document.";
     
     if (contextStr) {
-      console.time('LLM Inference Time');
       const result = await geminiRequest({
-        model: process.env.GEMINI_MODEL || 'gemini-flash-lite-latest',
+        model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
         contents,
       });
-      console.timeEnd('LLM Inference Time');
       answerContent = result?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || answerContent;
     }
-
-    console.log(`\n--- LLM RESPONSE ---\n${answerContent.substring(0, 500)}...`);
 
     const sources = expandedChunks.map((chunk) => ({
       pdfName: chunk.pdfName,
@@ -359,6 +388,9 @@ export const sendMessage = async (req, res) => {
     });
   } catch (error) {
     console.error('Send message failed:', error.message);
-    res.status(500).json({ message: 'Failed to send message', error: error.message });
+    res.status(500).json({
+      message: 'Failed to send message',
+      ...(isProd() ? {} : { error: error.message }),
+    });
   }
 };

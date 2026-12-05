@@ -6,6 +6,10 @@ __pycache__/
 
 # Environment files
 .env
+.env.*
+!.env.example
+!backend/.env.example
+!client/.env.example
 .env.local
 .env.*.local
 

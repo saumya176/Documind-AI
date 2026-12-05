@@ -5,6 +5,7 @@
  * multi-stage presentation generation.
  */
 
+import mongoose from 'mongoose';
 import Pdf from '../models/Pdf.js';
 import { generateLesson } from '../services/lessonService.js';
 import { SUPPORTED_DURATIONS } from '../services/lessonPipeline/config.js';
@@ -39,17 +40,17 @@ export const streamLessonProgress = (req, res) => {
  * Body: { pdfId: string, duration: 1|2|5|10|15|20, jobId?: string }
  */
 export const generateLessonHandler = async (req, res) => {
-  const { pdfId, duration, jobId } = req.body;
+  const { pdfId, duration, jobId } = req.body || {};
 
-  if (!pdfId) {
-    return res.status(400).json({ message: 'pdfId is required.' });
+  if (!pdfId || !mongoose.Types.ObjectId.isValid(String(pdfId))) {
+    return res.status(400).json({ message: 'Valid pdfId is required.' });
   }
 
   const dur = Number(duration);
   if (!SUPPORTED_DURATIONS.has(dur)) {
     return res
       .status(400)
-      .json({ message: 'duration must be 2, 5, 10, 15, or 20 (minutes).' });
+      .json({ message: 'duration must be 1, 2, 5, 10, 15, or 20 (minutes).' });
   }
 
   try {

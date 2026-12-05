@@ -54,8 +54,21 @@ class ProgressManager {
       message: 'Connected to progress stream',
     };
     res.write(`data: ${JSON.stringify(current)}\n\n`);
+    if (typeof res.flush === 'function') res.flush();
+
+    // Keep SSE connections alive behind reverse proxies (e.g. Render/Cloudflare)
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(': keepalive\n\n');
+        if (typeof res.flush === 'function') res.flush();
+      } catch {
+        clearInterval(heartbeat);
+      }
+    }, 20000);
+    if (heartbeat.unref) heartbeat.unref();
 
     res.on('close', () => {
+      clearInterval(heartbeat);
       const set = this.clients.get(jobId);
       if (set) {
         set.delete(res);

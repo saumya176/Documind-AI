@@ -1,6 +1,6 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import axios from 'axios';
+import { api } from './services/api';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
@@ -8,26 +8,35 @@ import ChatPage from './pages/ChatPage';
 import ResearchPage from './pages/ResearchPage';
 import LessonPage from './pages/LessonPage';
 
-const API_URL = '/api';
-
 const App = () => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    const handleUnauthorized = () => {
+      setUser(null);
+    };
+    window.addEventListener('documind:unauthorized', handleUnauthorized);
+
     const token = localStorage.getItem('token');
     if (!token) {
       setLoading(false);
-      return;
+      return () => window.removeEventListener('documind:unauthorized', handleUnauthorized);
     }
 
-    axios
-      .get(`${API_URL}/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
+    api
+      .get('/api/auth/me')
       .then((res) => setUser(res.data.user))
-      .catch(() => {
-        localStorage.removeItem('token');
+      .catch((err) => {
+        const status = err.response?.status;
+        if (status === 401 || status === 403) {
+          localStorage.removeItem('token');
+          setUser(null);
+        }
       })
       .finally(() => setLoading(false));
+
+    return () => window.removeEventListener('documind:unauthorized', handleUnauthorized);
   }, []);
 
   if (loading) {
