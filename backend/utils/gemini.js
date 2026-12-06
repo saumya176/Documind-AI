@@ -317,7 +317,7 @@ const extractJsonFromText = (text) => {
 
 export const geminiJsonRequest = async ({ model, prompt, config = {} }) => {
   const result = await geminiRequest({
-    model: model || process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    model: model || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     config: {
       temperature: 0.2,
@@ -357,7 +357,7 @@ User Query: ${query}
 Expanded Keywords:`;
 
     const result = await geminiRequest({
-      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+      model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       config: { temperature: 0.3 },
     });
