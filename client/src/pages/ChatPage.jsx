@@ -747,17 +747,17 @@ const ChatPage = ({ user, setUser }) => {
             <div className="max-w-4xl mx-auto space-y-6 pb-20">
               {messages.map((msg, index) => (
                 <div key={msg._id || index} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                  <div className={`max-w-[85%] rounded-2xl px-5 py-4 shadow-sm text-[15px] leading-relaxed ${
+                  <div className={`max-w-[85%] min-w-0 overflow-hidden rounded-2xl px-5 py-4 shadow-sm text-[15px] leading-relaxed ${
                     msg.role === 'user' 
                       ? 'bg-cyan-700 text-white rounded-br-sm' 
                       : 'bg-slate-800 border border-slate-700 text-slate-200 rounded-bl-sm'
                   }`}>
-                    <div className="whitespace-pre-wrap">
+                    <div className="whitespace-pre-wrap break-words">
                       {msg.role === 'assistant' ? parseMessageContent(msg.content) : msg.content}
                     </div>
 
                     {msg.role === 'assistant' && (msg.sources?.length > 0 || msg.confidenceScore !== undefined) && (
-                      <div className="mt-4 border-t border-slate-700/50 pt-3 flex flex-wrap gap-x-4 gap-y-2 items-center">
+                      <div className="mt-4 border-t border-slate-700/50 pt-3 flex flex-wrap gap-x-4 gap-y-2 items-center min-w-0">
                         {msg.confidenceScore !== undefined && (
                           <div className="flex items-center gap-1.5" title="Retrieval Confidence">
                             <div className={`w-2 h-2 rounded-full ${msg.confidenceScore > 0.7 ? 'bg-green-500' : msg.confidenceScore > 0 ? 'bg-yellow-500' : 'bg-red-500'}`}></div>
@@ -771,7 +771,7 @@ const ChatPage = ({ user, setUser }) => {
                           const uniqueDocs = [...new Set(msg.sources?.map(s => s.pdfName))].filter(Boolean);
                           if (uniqueDocs.length > 0) {
                             return (
-                              <div className="text-xs text-slate-400 flex items-center gap-1.5 bg-slate-900/60 px-2 py-0.5 rounded border border-slate-700/40">
+                              <div className="text-xs text-slate-400 inline-flex items-center gap-1.5 bg-slate-900/60 px-2 py-0.5 rounded border border-slate-700/40 max-w-full min-w-0">
                                 <svg className="w-3.5 h-3.5 text-cyan-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" /></svg>
                                 <span className="truncate max-w-[180px]" title={uniqueDocs.join(', ')}>{uniqueDocs.join(', ')}</span>
                               </div>
@@ -784,7 +784,7 @@ const ChatPage = ({ user, setUser }) => {
                           const uniquePages = [...new Set(msg.sources?.map(s => s.pageNumber))].filter(Boolean).sort((a,b)=>a-b);
                           if (uniquePages.length > 0) {
                             return (
-                              <div className="text-xs text-slate-400 bg-slate-900/50 px-2 py-0.5 rounded">
+                              <div className="text-xs text-slate-400 bg-slate-900/50 px-2 py-0.5 rounded max-w-full break-words">
                                 Pages: <span className="text-slate-300 font-medium">{uniquePages.join(', ')}</span>
                               </div>
                             );
@@ -796,7 +796,7 @@ const ChatPage = ({ user, setUser }) => {
                           const uniqueSlides = [...new Set(msg.sources?.map(s => s.slideNumber))].filter(Boolean).sort((a,b)=>a-b);
                           if (uniqueSlides.length > 0) {
                             return (
-                              <div className="text-xs text-amber-300/80 bg-amber-950/40 px-2 py-0.5 rounded border border-amber-800/40">
+                              <div className="text-xs text-amber-300/80 bg-amber-950/40 px-2 py-0.5 rounded border border-amber-800/40 max-w-full break-words">
                                 Slides: <span className="text-amber-200 font-medium">{uniqueSlides.join(', ')}</span>
                               </div>
                             );
@@ -808,8 +808,9 @@ const ChatPage = ({ user, setUser }) => {
                           const sheets = [...new Set(msg.sources?.map(s => s.sheetName))].filter(Boolean);
                           if (sheets.length > 0) {
                             return (
-                              <div className="text-xs text-emerald-300/80 bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-800/40">
-                                Sheet: <span className="text-emerald-200 font-medium">{sheets.join(', ')}</span>
+                              <div className="text-xs text-emerald-300/80 bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-800/40 inline-flex items-center gap-1 max-w-full min-w-0">
+                                <span className="shrink-0">Sheet:</span>
+                                <span className="text-emerald-200 font-medium truncate" title={sheets.join(', ')}>{sheets.join(', ')}</span>
                               </div>
                             );
                           }
@@ -820,8 +821,9 @@ const ChatPage = ({ user, setUser }) => {
                           const sections = [...new Set(msg.sources?.map(s => s.sectionTitle))].filter(Boolean);
                           if (sections.length > 0) {
                             return (
-                              <div className="text-xs text-blue-300/80 bg-blue-950/40 px-2 py-0.5 rounded border border-blue-800/40">
-                                Section: <span className="text-blue-200 font-medium truncate max-w-[140px]">{sections.join(', ')}</span>
+                              <div className="text-xs text-blue-300/80 bg-blue-950/40 px-2 py-0.5 rounded border border-blue-800/40 inline-flex items-center gap-1 max-w-full min-w-0">
+                                <span className="shrink-0">Section:</span>
+                                <span className="text-blue-200 font-medium truncate max-w-[260px]" title={sections.join(', ')}>{sections.join(', ')}</span>
                               </div>
                             );
                           }

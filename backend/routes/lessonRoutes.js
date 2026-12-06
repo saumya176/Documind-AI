@@ -6,6 +6,7 @@ import {
 import {
   downloadExportHandler,
   exportLessonHandler,
+  getExportStatusHandler,
   startExportHandler,
   streamExportProgress,
 } from '../controllers/exportController.js';
@@ -22,6 +23,7 @@ router.post('/generate', protect, generateLessonHandler);
 // Async job-based MP4 export with live SSE progress & file download
 router.post('/export/start', protect, startExportHandler);
 router.get('/export/progress/:exportId', protect, streamExportProgress);
+router.get('/export/status/:exportId', protect, getExportStatusHandler);
 router.get('/export/download/:exportId', protect, downloadExportHandler);
 
 // POST /api/lessons/export — synchronous MP4 render & stream (backward-compatible)
