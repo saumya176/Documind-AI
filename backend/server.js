@@ -95,7 +95,16 @@ app.use(
   })
 );
 
-app.use(compression());
+app.use(
+  compression({
+    filter: (req, res) => {
+      if (req.headers.accept?.includes('text/event-stream') || req.path.includes('/progress/')) {
+        return false;
+      }
+      return compression.filter(req, res);
+    },
+  })
+);
 app.use(morgan(isProduction ? 'combined' : 'dev'));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));

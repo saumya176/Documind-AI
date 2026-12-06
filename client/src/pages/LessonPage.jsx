@@ -582,6 +582,52 @@ const LessonPage = ({ user, setUser }) => {
       if (!exportId) throw new Error('Server did not return an exportId.');
 
       await new Promise((resolve, reject) => {
+        let settled = false;
+        let pollTimer = null;
+
+        const finish = (err) => {
+          if (settled) return;
+          settled = true;
+          if (pollTimer) clearInterval(pollTimer);
+          evtSource?.close();
+          if (err) reject(err);
+          else resolve();
+        };
+
+        const startStatusPolling = () => {
+          if (settled || pollTimer) return;
+          const startedAt = Date.now();
+          const poll = async () => {
+            if (settled) return;
+            if (Date.now() - startedAt > 8 * 60 * 1000) {
+              finish(new Error('Video export timed out. Please try a shorter lesson duration.'));
+              return;
+            }
+            try {
+              const stRes = await api.get(`/api/lessons/export/status/${exportId}`);
+              const data = stRes.data;
+              if (data.message) {
+                setExportProgress(`${data.message} (${data.percent ?? 0}%)`);
+              }
+              if (data.status === 'failed' || data.error) {
+                finish(new Error(data.error || data.message || 'Video export failed.'));
+              } else if (data.completed || data.status === 'completed') {
+                finish();
+              }
+            } catch (pollErr) {
+              if (pollErr?.response?.status === 404) {
+                finish(
+                  new Error(
+                    'Export session expired or server restarted during rendering. Please try exporting again.'
+                  )
+                );
+              }
+            }
+          };
+          poll();
+          pollTimer = setInterval(poll, 2500);
+        };
+
         evtSource = new EventSource(
           getApiUrl(`/api/lessons/export/progress/${exportId}?token=${encodeURIComponent(token || '')}`)
         );
@@ -593,11 +639,9 @@ const LessonPage = ({ user, setUser }) => {
               setExportProgress(`${data.message} (${data.percent ?? 0}%)`);
             }
             if (data.stage === 'failed' || data.error) {
-              evtSource?.close();
-              reject(new Error(data.error || data.message || 'Video export failed.'));
+              finish(new Error(data.error || data.message || 'Video export failed.'));
             } else if (data.completed || data.stage === 'completed') {
-              evtSource?.close();
-              resolve();
+              finish();
             }
           } catch {
             // ignore keepalive parse
@@ -606,7 +650,7 @@ const LessonPage = ({ user, setUser }) => {
 
         evtSource.onerror = () => {
           evtSource?.close();
-          reject(new Error('Lost connection to export progress stream.'));
+          startStatusPolling();
         };
       });
 

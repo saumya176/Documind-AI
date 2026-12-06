@@ -354,7 +354,7 @@ export const sendMessage = async (req, res) => {
     
     if (contextStr) {
       const result = await geminiRequest({
-        model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+        model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
         contents,
       });
       answerContent = result?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || answerContent;
@@ -388,6 +388,10 @@ export const sendMessage = async (req, res) => {
     });
   } catch (error) {
     console.error('Send message failed:', error.message);
+    const upstreamStatus = error.response?.status;
+    if (upstreamStatus === 429) {
+      return res.status(429).json({ message: 'AI rate limit reached. Please wait a moment and try again.' });
+    }
     res.status(500).json({
       message: 'Failed to send message',
       ...(isProd() ? {} : { error: error.message }),

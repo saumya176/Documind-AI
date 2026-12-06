@@ -715,7 +715,8 @@ export const buildSlideVideo = (pngPath, wavPath, durationSec, _caption, outMp4P
       .videoCodec('libx264')
       .outputOptions([
         '-tune stillimage',
-        '-preset veryfast',
+        '-preset ultrafast',
+        '-threads 1',
         '-crf 23',
         '-pix_fmt yuv420p',
         '-r 2',
@@ -739,7 +740,7 @@ export const concatVideos = (clipPaths, outPath) =>
     fluentFfmpeg()
       .input(listPath)
       .inputOptions(['-f concat', '-safe 0'])
-      .outputOptions(['-c:v copy', '-c:a aac', '-movflags +faststart'])
+      .outputOptions(['-c copy', '-movflags +faststart'])
       .output(outPath)
       .on('end', () => {
         try {
@@ -789,18 +790,24 @@ export const exportLessonToFile = async (lesson, exportId, onProgress = () => {}
     for (let i = 0; i < totalSlides; i++) {
       const pngPath = join(tmpDir, `slide_${i}.png`);
       await renderSlideToPng(slides[i], i, pngPath);
+      const renderPct = 5 + Math.round(((i + 1) / totalSlides) * 15);
+      onProgress(renderPct, `Rendered slide ${i + 1} of ${totalSlides}`);
     }
 
     onProgress(22, `Synthesizing narration audio for ${totalSlides} slides…`);
     const estimatedSecs = generateBatchSlideAudio(slides, tmpDir);
 
+    // Keep ffmpeg concurrency bounded (default 1) so memory stays well under 512MB container limits
+    const ffmpegConcurrency = Math.max(1, Number(process.env.EXPORT_FFMPEG_CONCURRENCY || 1));
     let completedClips = 0;
-    const clipPaths = await runBounded(slides, 3, async (slide, i) => {
+    const clipPaths = await runBounded(slides, ffmpegConcurrency, async (slide, i) => {
       const pngPath = join(tmpDir, `slide_${i}.png`);
       const wavPath = join(tmpDir, `slide_${i}.wav`);
       const mp4Path = join(tmpDir, `slide_${i}.mp4`);
       const actualSec = probeAudioDuration(wavPath, estimatedSecs[i]);
       await buildSlideVideo(pngPath, wavPath, actualSec, slide.caption, mp4Path);
+      try { unlinkSync(pngPath); } catch { /* ignore */ }
+      try { unlinkSync(wavPath); } catch { /* ignore */ }
       completedClips += 1;
       const pct = 30 + Math.round((completedClips / totalSlides) * 55);
       onProgress(pct, `Encoded slide ${completedClips} of ${totalSlides}`);
@@ -810,6 +817,9 @@ export const exportLessonToFile = async (lesson, exportId, onProgress = () => {}
     onProgress(88, 'Stitching slides into final MP4…');
     const finalPath = join(tmpDir, 'lesson_final.mp4');
     await concatVideos(clipPaths, finalPath);
+    for (const clip of clipPaths) {
+      try { unlinkSync(clip); } catch { /* ignore */ }
+    }
 
     onProgress(100, 'Export complete.');
     return { finalPath, tmpDir };

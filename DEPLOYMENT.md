@@ -94,8 +94,8 @@ Documind-AI/
    | `FRONTEND_URL` | Yes | `https://your-app.vercel.app` | Exact Vercel production origin (no trailing slash) |
    | `CORS_ORIGINS` | Optional | `https://preview-1.vercel.app` | Comma-separated extra allowed origins |
    | `ATLAS_VECTOR_INDEX` | Recommended | `vector_index` | Must match Atlas Vector Search index name |
-   | `GEMINI_MODEL` | Recommended | `gemini-2.5-flash` | Chat, query expansion, and research synthesis model |
-   | `GEMINI_LESSON_MODEL` | Recommended | `gemini-2.5-flash` | 8-stage presentation generation model |
+   | `GEMINI_MODEL` | Recommended | `gemini-3.5-flash-lite` | Chat, query expansion, and research synthesis model |
+   | `GEMINI_LESSON_MODEL` | Recommended | `gemini-3.5-flash-lite` | 8-stage presentation generation model |
    | `GEMINI_EMBEDDING_MODEL` | Recommended | `gemini-embedding-001` | 3072-dimension embedding model |
    | `MAX_FILE_SIZE` | Optional | `26214400` | 25 MB upload limit per file |
    | `MIN_SIMILARITY` | Optional | `0.25` | Minimum cosine similarity threshold |

@@ -158,6 +158,39 @@ export const streamExportProgress = (req, res) => {
 };
 
 /**
+ * GET /api/lessons/export/status/:exportId
+ * Polling fallback for export job progress and terminal status.
+ */
+export const getExportStatusHandler = (req, res) => {
+  const { exportId } = req.params;
+  if (!exportId) return res.status(400).json({ message: 'exportId is required.' });
+
+  const job = exportJobs.get(exportId);
+  if (!job) {
+    return res.status(404).json({ message: 'Export job not found or expired.' });
+  }
+  if (job.userId !== String(req.user._id)) {
+    return res.status(403).json({ message: 'Access denied.' });
+  }
+
+  const progress = progressManager.getJob(exportId);
+  return res.json({
+    exportId,
+    status: job.status,
+    stage: progress?.stage || (job.status === 'completed' ? 'completed' : job.status === 'failed' ? 'failed' : 'exporting'),
+    percent: job.status === 'completed' ? 100 : (progress?.percent ?? 0),
+    message:
+      job.status === 'completed'
+        ? 'Export complete! Downloading MP4…'
+        : job.status === 'failed'
+        ? job.error || 'Video export failed.'
+        : progress?.message || 'Rendering MP4…',
+    completed: job.status === 'completed',
+    error: job.error || null,
+  });
+};
+
+/**
  * GET /api/lessons/export/download/:exportId
  * Streams the completed MP4 file to the client and cleans up temp files afterward.
  */
